@@ -237,7 +237,7 @@ export class Stack extends Construct implements ITaggable {
    * @param construct The construct to start the search from.
    */
   public static of(construct: IConstruct): Stack {
-    return stackOf(construct);
+    return templateStackOf(construct);
   }
 
   /**
@@ -267,7 +267,7 @@ export class Stack extends Construct implements ITaggable {
    * @returns A token that resolves to the same value but uses the overridden strength.
    */
   public static consumeReference(value: string, strength: ReferenceStrength = ReferenceStrength.BOTH): string {
-    return Token.asString(makeCustomCoupledReference(value, strength));
+    return Token.asString(makeStrengthTaggedReference(value, strength));
   }
 
   /**
@@ -280,7 +280,7 @@ export class Stack extends Construct implements ITaggable {
    * @returns A token that resolves to the same value but uses the overridden strength.
    */
   public static consumeListReference(value: string[], strength: ReferenceStrength = ReferenceStrength.BOTH): string[] {
-    return Token.asList(makeCustomCoupledReference(value, strength));
+    return Token.asList(makeStrengthTaggedReference(value, strength));
   }
 
   /**
@@ -373,6 +373,8 @@ export class Stack extends Construct implements ITaggable {
   /**
    * The name of the CloudFormation template file emitted to the output
    * directory during synthesis.
+   *
+   * This file name is relative to the containing Stage's output directory.
    *
    * Example value: `MyStack.template.json`
    */
@@ -644,11 +646,15 @@ export class Stack extends Construct implements ITaggable {
 
   /**
    * Resolve a tokenized value in the context of the current stack.
+   *
+   * `scope` will be passed as the resolution context for the token,
+   * and should preferably be set. It will be set to the Stack
+   * if not given.
    */
   @profileFn('Stack.resolve', { telemetry: true })
-  public resolve(obj: any): any {
+  public resolve(obj: any, scope?: IConstruct): any {
     return resolve(obj, {
-      scope: this,
+      scope: scope ?? this,
       prefix: [],
       resolver: CLOUDFORMATION_TOKEN_RESOLVER,
       preparing: false,
@@ -1357,7 +1363,8 @@ export class Stack extends Construct implements ITaggable {
    * is `CloudFormationProduct`.
    *
    * This indicates whether the current class represents a top-level stack
-   * (should only be true for instances of the main `Stack` class), or false for
+   * (should only be true for instances of the main `Stack` class, or instances
+   * of customer-written subclasses of `Stack`), or false for
    * a construct that simply produces a template and happens to reuse `Stack`
    * for that purpose.
    *
@@ -1475,7 +1482,7 @@ export class Stack extends Construct implements ITaggable {
     };
 
     const elements = cfnElements(this);
-    const fragments = elements.map(e => this.resolve(e._toCloudFormation()));
+    const fragments = elements.map(e => this.resolve(e._toCloudFormation(), e));
 
     // merge in all CloudFormation fragments collected from the tree
     for (const fragment of fragments) {
@@ -1989,8 +1996,8 @@ import { Stage } from './stage';
 import type { ITaggable } from './tag-manager';
 import { TagManager } from './tag-manager';
 import { Token, Tokenization } from './token';
-import { getExportable, CustomCoupledReference, STRING_LIST_REFERENCE_DELIMITER } from './private/refs';
-import { CfnReference } from './private/cfn-reference';
+import { getExportable, STRING_LIST_REFERENCE_DELIMITER } from './private/refs';
+import { CfnReference, StrengthTaggedReference } from './private/cfn-reference';
 import { Fact, RegionInfo } from '../../region-info';
 import { deployTimeLookup } from './private/region-lookup';
 import { makeUniqueResourceName } from './private/unique-resource-name';
@@ -2001,12 +2008,12 @@ import { AssumptionError, UnscopedValidationError, ValidationError } from './err
 import { lit } from './private/literal-string';
 import { debugModeEnabled } from './debug';
 import { captureStackTrace } from './private/stack-trace';
-import { STACK_TYPE, stackOf } from './private/core-construct-finders';
+import { STACK_TYPE, templateStackOf } from './private/core-construct-finders';
 import { dispatchDependencyOperation } from './private/deps';
 import { Validations } from './validation';
 /* eslint-enable import/order */
 
-function makeCustomCoupledReference(value: any, strength: ReferenceStrength): CustomCoupledReference {
+function makeStrengthTaggedReference(value: any, strength: ReferenceStrength): StrengthTaggedReference {
   const resolvable = Tokenization.reverse(value);
   if (!resolvable || !CfnReference.isCfnReference(resolvable)) {
     throw new UnscopedValidationError(
@@ -2014,6 +2021,6 @@ function makeCustomCoupledReference(value: any, strength: ReferenceStrength): Cu
       'consumeReference: the value must be a resource attribute reference (like \'bucket.bucketArn\')',
     );
   }
-  return new CustomCoupledReference(resolvable, strength);
+  return new StrengthTaggedReference(resolvable, strength);
 }
 
